@@ -1,20 +1,191 @@
 (() => {
-  const desktop = matchMedia("(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)");
+  const desktop = matchMedia("(hover: hover) and (pointer: fine)");
+  const mobile = matchMedia("(hover: none) and (pointer: coarse)");
   const touch = matchMedia("(any-pointer: coarse)");
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const font = '12px "Aurelian Pixel 2 Mono"';
+  const brandColor = "#A9F38F";
+  const glyphs = ".:,;+=-*/\\|<>[]()#";
+  let activeMode;
   let stop;
 
   function updateAvailability() {
-    if (desktop.matches && !touch.matches && !navigator.maxTouchPoints) {
-      stop ??= startAura();
-    } else {
-      stop?.();
-      stop = undefined;
+    let nextMode;
+    if (!reducedMotion.matches) {
+      if (desktop.matches && !touch.matches && !navigator.maxTouchPoints) nextMode = startAura;
+      else if (mobile.matches) nextMode = startMobileBackground;
+    }
+    if (nextMode === activeMode) return;
+    stop?.();
+    activeMode = nextMode;
+    stop = nextMode?.();
+  }
+
+  for (const query of [desktop, mobile, touch, reducedMotion]) {
+    query.addEventListener("change", updateAvailability);
+  }
+  updateAvailability();
+
+  function cellNoise(col, row) {
+    const seed = Math.imul(col, 374761393) ^ Math.imul(row, 668265263);
+    return Math.imul(seed ^ (seed >>> 13), 1274126177) >>> 0;
+  }
+
+  function paintCells(context, width, height, x, y, extent, now, opacityAt) {
+    const cellWidth = 9;
+    const cellHeight = 12;
+    const firstCol = Math.max(0, Math.ceil((x - extent) / cellWidth));
+    const firstRow = Math.max(0, Math.ceil((y - extent) / cellHeight));
+    const lastCol = Math.floor(Math.min(width, x + extent) / cellWidth);
+    const lastRow = Math.floor(Math.min(height, y + extent) / cellHeight);
+    for (let row = firstRow; row <= lastRow; row++) {
+      for (let col = firstCol; col <= lastCol; col++) {
+        const px = col * cellWidth;
+        const py = row * cellHeight;
+        const noise = cellNoise(col, row);
+        const alpha = opacityAt(px - x, py - y, noise);
+        if (alpha < 0.04) continue;
+        const tick = Math.floor((now + noise % 240) / 165);
+        const glyph = glyphs[((noise ^ Math.imul(tick, 2246822519)) >>> 0) % glyphs.length];
+        context.globalAlpha = alpha;
+        context.fillText(glyph, px, py);
+      }
     }
   }
 
-  desktop.addEventListener("change", updateAvailability);
-  touch.addEventListener("change", updateAvailability);
-  updateAvailability();
+  function addWave(waves, x, y, strength) {
+    if (waves.length === 3) waves.shift();
+    waves.push({ x, y, start: performance.now(), strength });
+  }
+
+  function paintWaves(waves, now, paintArea) {
+    for (let i = waves.length - 1; i >= 0; i--) {
+      const { x, y, start, strength } = waves[i];
+      const age = Math.max(0, (now - start) / 430);
+      if (age >= 1) {
+        waves.splice(i, 1);
+        continue;
+      }
+      const remaining = 1 - age;
+      const radius = 16 + 71 * (1 - remaining ** 1.6);
+      const fade = remaining ** 0.7;
+      paintArea(x, y, radius + 10, now, (dx, dy, noise) => {
+        if (noise % 100 > 87) return 0;
+        const distanceToFront = Math.hypot(dx, dy) - radius;
+        const front = Math.max(0, 1 - Math.abs(distanceToFront) / 9);
+        const echo = Math.max(0, 1 - Math.abs(distanceToFront + 13) / 7) * 0.32;
+        return (front + echo) * fade * strength;
+      });
+    }
+  }
+
+  function fitCanvas(canvas, context, maxScale) {
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (!width || !height) return { width, height };
+    const scale = Math.min(devicePixelRatio || 1, maxScale, Math.sqrt(5000000 / (width * height)));
+    canvas.width = Math.ceil(width * scale);
+    canvas.height = Math.ceil(height * scale);
+    context.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+    context.fillStyle = brandColor;
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    return { width, height };
+  }
+
+  function startMobileBackground() {
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    if (!context) return;
+
+    canvas.className = "ascii-background";
+    canvas.setAttribute("aria-hidden", "true");
+    document.body.prepend(canvas);
+    document.fonts.load(font).catch(() => {});
+
+    const events = new AbortController();
+    const options = { passive: true, signal: events.signal };
+    const waves = [];
+    let width, height, interval, frame, lastFrame;
+    let elapsed = 0;
+
+    function resize() {
+      ({ width, height } = fitCanvas(canvas, context, 1.5));
+      if (!document.hidden) tick();
+    }
+
+    function paintArea(...args) {
+      paintCells(context, width, height, ...args);
+    }
+
+    function draw(now) {
+      if (document.hidden || !width || !height) return;
+      if (lastFrame !== undefined) elapsed += Math.max(0, Math.min(now - lastFrame, 100));
+      lastFrame = now;
+      context.clearRect(0, 0, width, height);
+      context.font = font + ", monospace";
+      const step = 22;
+      const drift = elapsed * 0.006;
+      const rowOffset = Math.floor(drift / step);
+      const yOffset = drift % step;
+      for (let row = 0; row * step <= height + step; row++) {
+        for (let col = 0; col * step < width; col++) {
+          const noise = cellNoise(col, row + rowOffset);
+          if (noise % 100 > 25) continue;
+          const phase = elapsed / 1350 + (noise % 23) * 0.43;
+          context.globalAlpha = 0.14 + 0.15 * (1 + Math.sin(phase));
+          const tick = Math.floor((elapsed + noise % 1600) / 2200);
+          const glyph = glyphs[(noise + tick) % glyphs.length];
+          context.fillText(glyph, col * step + step / 2, Math.round(row * step - yOffset));
+        }
+      }
+      paintWaves(waves, now, paintArea);
+    }
+
+    function tick() {
+      if (frame === undefined) draw(performance.now());
+    }
+
+    function animateTap(now) {
+      frame = undefined;
+      draw(now);
+      if (waves.length && !document.hidden) frame = requestAnimationFrame(animateTap);
+    }
+
+    function pause() {
+      clearInterval(interval);
+      interval = undefined;
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+      lastFrame = undefined;
+      waves.length = 0;
+    }
+
+    function updateVisibility() {
+      if (document.hidden) {
+        pause();
+      } else {
+        tick();
+        interval ??= setInterval(tick, 1000 / 12);
+      }
+    }
+
+    window.addEventListener("click", event => {
+      if (!event.detail || document.hidden) return;
+      addWave(waves, event.clientX, event.clientY, 0.86);
+      frame ??= requestAnimationFrame(animateTap);
+    }, { ...options, capture: true });
+    window.addEventListener("resize", resize, options);
+    document.addEventListener("visibilitychange", updateVisibility, options);
+    ({ width, height } = fitCanvas(canvas, context, 1.5));
+    updateVisibility();
+
+    return () => {
+      pause();
+      events.abort();
+      canvas.remove();
+    };
+  }
 
   function startAura() {
     const canvas = document.createElement("canvas");
@@ -32,10 +203,6 @@
       "[contenteditable]:not([contenteditable='false'])", "[tabindex]",
       "[role='button']", "[role='link']", "audio[controls]", "video[controls]",
     ].join(",");
-    const glyphs = ".:,;+=-*/\\|<>[]()#";
-    const cellWidth = 9;
-    const cellHeight = 12;
-    const font = '12px "Aurelian Pixel 2 Mono"';
     const painted = [];
     const waves = [];
     let width, height, frame, lastFrame;
@@ -51,16 +218,7 @@
     }
 
     function resize() {
-      width = canvas.clientWidth;
-      height = canvas.clientHeight;
-      if (!width || !height) return;
-      const scale = Math.min(devicePixelRatio || 1, 2, Math.sqrt(5000000 / (width * height)));
-      canvas.width = Math.ceil(width * scale);
-      canvas.height = Math.ceil(height * scale);
-      context.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
-      context.fillStyle = "#A9F38F";
-      context.textAlign = "center";
-      context.textBaseline = "middle";
+      ({ width, height } = fitCanvas(canvas, context, 2));
       painted.length = 0;
     }
 
@@ -108,20 +266,7 @@
       context.font = font + ", monospace";
       paintAura(now);
 
-      for (let i = waves.length - 1; i >= 0; i--) {
-        const { x, y, start, strength } = waves[i];
-        const age = Math.max(0, (now - start) / 360);
-        if (age >= 1) {
-          waves.splice(i, 1);
-          continue;
-        }
-        const radius = 13 + 59 * age;
-        paintCells(x, y, radius + 9, now, (dx, dy, noise) => {
-          if (noise % 100 > 70) return 0;
-          const edge = Math.abs(Math.hypot(dx, dy) - radius);
-          return Math.max(0, 1 - edge / 8) * (1 - age) * strength;
-        });
-      }
+      paintWaves(waves, now, paintArea);
       frame = requestAnimationFrame(draw);
     }
 
@@ -135,7 +280,7 @@
       const radius = 35 + 17 * scatter;
       const time = now / 1000;
 
-      paintCells(centerX, centerY, (radius + 21) * stretch, now, (dx, dy, noise) => {
+      paintArea(centerX, centerY, (radius + 21) * stretch, now, (dx, dy, noise) => {
         if (noise % 100 < 13 + 61 * scatter) return 0;
         const along = (dx * axisX + dy * axisY) / stretch;
         const across = dy * axisX - dx * axisY;
@@ -150,26 +295,10 @@
       });
     }
 
-    function paintCells(x, y, extent, now, opacityAt) {
-      painted.push([x - extent - cellWidth, y - extent - cellWidth, (extent + cellWidth) * 2]);
-      const firstCol = Math.max(0, Math.ceil((x - extent) / cellWidth));
-      const firstRow = Math.max(0, Math.ceil((y - extent) / cellHeight));
-      const lastCol = Math.floor(Math.min(width, x + extent) / cellWidth);
-      const lastRow = Math.floor(Math.min(height, y + extent) / cellHeight);
-      for (let row = firstRow; row <= lastRow; row++) {
-        for (let col = firstCol; col <= lastCol; col++) {
-          const px = col * cellWidth;
-          const py = row * cellHeight;
-          const seed = Math.imul(col, 374761393) ^ Math.imul(row, 668265263);
-          const noise = Math.imul(seed ^ (seed >>> 13), 1274126177) >>> 0;
-          const alpha = opacityAt(px - x, py - y, noise);
-          if (alpha < 0.04) continue;
-          const tick = Math.floor((now + noise % 240) / 165);
-          const glyph = glyphs[((noise ^ Math.imul(tick, 2246822519)) >>> 0) % glyphs.length];
-          context.globalAlpha = alpha;
-          context.fillText(glyph, px, py);
-        }
-      }
+    function paintArea(x, y, extent, now, opacityAt) {
+      const padding = 9;
+      painted.push([x - extent - padding, y - extent - padding, (extent + padding) * 2]);
+      paintCells(context, width, height, x, y, extent, now, opacityAt);
     }
 
     window.addEventListener("pointermove", event => {
@@ -178,8 +307,7 @@
     window.addEventListener("click", event => {
       if (!event.detail || (event.pointerType && event.pointerType !== "mouse") || document.hidden) return;
       setPointer(event);
-      if (waves.length === 3) waves.shift();
-      waves.push({ x: mouseX, y: mouseY, start: performance.now(), strength: overControl ? 0.2 : 0.7 });
+      addWave(waves, mouseX, mouseY, overControl ? 0.27 : 0.98);
     }, { ...options, capture: true });
     window.addEventListener("scroll", () => {
       if (active) overControl = Boolean(document.elementFromPoint(mouseX, mouseY)?.closest(interactive));
