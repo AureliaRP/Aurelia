@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Вики Аурелии</title>
+  <style>
+    @font-face {
+      font-family: "Aurelian Pixel 2 Mono";
+      src: url("../aurelian-pixel-2-ascii.woff") format("woff");
+      font-display: swap;
+    }
+
+    :root {
+      color-scheme: dark;
+      --accent: #a9f38f;
+      --line: #40563b;
+      background: #000;
+      color: #e4ecd9;
+      font: 1.0625rem/1.6 system-ui, sans-serif;
+    }
+
+    body {
+      max-width: 46rem;
+      margin: 0 auto;
+      padding: 1.5rem clamp(1.25rem, 6vw, 3rem);
+    }
+
+    a {
+      color: var(--accent);
+      text-underline-offset: .25em;
+    }
+
+    a:focus-visible {
+      outline: 2px solid currentColor;
+      outline-offset: 5px;
+    }
+
+    nav {
+      padding-block-end: 1.25rem;
+      border-block-end: 1px solid var(--line);
+      font-size: .9375rem;
+    }
+
+    main { padding-block-start: clamp(2.5rem, 10vw, 6rem); }
+
+    h1 {
+      margin: 0;
+      font: clamp(1.85rem, 7vw, 4rem)/1.2 "Aurelian Pixel 2 Mono", monospace;
+    }
+
+    p { margin: 1.25rem 0 0; }
+
+    .wiki-link {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      margin-block-start: .875rem;
+    }
+  </style>
+</head>
+<body>
+  <nav aria-label="Навигация по сайту"><a href="../">Главная</a></nav>
+  <main>
+    <h1 lang="en">Aurelia Wiki</h1>
+    <p>Энциклопедия вымышленного мира Аурелии.</p>
+    <a class="wiki-link" href="https://project-aurelia.fandom.com/ru/wiki/Aurelia_Вики">Открыть вики на Fandom</a>
+  </main>
+</body>
+</html>
